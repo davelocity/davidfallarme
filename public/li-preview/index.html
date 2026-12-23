@@ -174,7 +174,7 @@ input[type=text]{display:block;margin-top:6px;width:100%;font:400 14px Inter,san
 <input hidden type="file" id="images" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/avif">
 <input hidden type="file" id="pdf" accept=".pdf,application/pdf">
 </div>
-<button class="primary" id="copy" title="Copy text (⌘ / Ctrl + Enter)"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg> Copy post</button>
+<button class="primary" id="copy" title="Copy with paragraph breaks (⌘ / Ctrl + Enter)"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg> Copy post</button>
 </div>
 </footer>
 <div id="drop" hidden>Drop images or a PDF here</div>
@@ -360,9 +360,48 @@ editor.addEventListener('paste',e=>{
    editor.select();discardSample()
  }
 });
+// Rich editors can treat blank lines in plain text as paragraph separators.
+// Serialize empty lines explicitly, and keep the plain text exactly as written.
+function postHTML(text){
+ const escaped=text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+ return escaped.split(/\r\n?|\n/).map(line=>
+  '<p style="margin:0;white-space:pre-wrap">'+(line.trim()?line:'<br>')+'</p>'
+ ).join('');
+}
+function copySelection(event){
+ const selected=editor.value.slice(editor.selectionStart,editor.selectionEnd);
+ if(!event.clipboardData||!selected)return;
+ try{
+  event.clipboardData.setData('text/plain',selected);
+  event.clipboardData.setData('text/html',postHTML(selected));
+  event.preventDefault()
+ }catch{/* Leave the native selection copy intact. */}
+}
+editor.addEventListener('copy',copySelection);
 $('copy').onclick=async()=>{
- try{await navigator.clipboard.writeText(editor.value);toast('Post text copied')}
- catch{editor.focus();editor.select();let copied=false;try{copied=document.execCommand('copy')}catch{}toast(copied?'Post text copied':'Text selected. Press ⌘C or Ctrl+C to copy.')}
+ const value=editor.value;
+ if(!value)return;
+ try{
+  const item=new ClipboardItem({
+   'text/plain':new Blob([value],{type:'text/plain'}),
+   'text/html':new Blob([postHTML(value)],{type:'text/html'})
+  });
+  await navigator.clipboard.write([item]);
+  toast('Copied with paragraph breaks');return
+ }catch{/* Some local-file browsers only support synchronous copy. */}
+ const start=editor.selectionStart,end=editor.selectionEnd,scroll=editor.scrollTop;
+ editor.focus({preventScroll:true});editor.select();
+ let copied=false;
+ try{copied=document.execCommand('copy')}catch{}
+ if(copied){
+  editor.setSelectionRange(start,end);editor.scrollTop=scroll;
+  toast('Post text copied');return
+ }
+ try{
+  await navigator.clipboard.writeText(value);
+  editor.setSelectionRange(start,end);editor.scrollTop=scroll;
+  toast('Copied as plain text')
+ }catch{toast('Text selected. Press ⌘C or Ctrl+C to copy.')}
 };
 document.addEventListener('keydown',e=>{
  if($('viewer').open){if(e.key==='ArrowLeft')moveViewer(-1);if(e.key==='ArrowRight')moveViewer(1);return}
